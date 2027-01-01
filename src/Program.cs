@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.AspNetCore.Rewrite;
 using Microsoft.AspNetCore.StaticFiles;
@@ -41,6 +42,14 @@ builder.Services.AddHsts(options =>
 });
 
 builder.Services.AddOutputCaching();
+
+// The front page is tagged so it can be evicted as soon as the package cache changes,
+// rather than relying on file-system watchers that can fire before the cache is updated.
+builder.Services.AddOutputCache(options =>
+	options.AddPolicy("Index", policy => policy
+		.Expire(TimeSpan.FromDays(7))
+		.SetVaryByQuery("page")
+		.Tag("packages")));
 
 // Response compression replaces the IIS <httpCompression> section so it
 // works on both Kestrel (Linux) and IIS.
@@ -147,7 +156,11 @@ RewriteOptions rewriteOptions = new RewriteOptions()
 if (!app.Environment.IsDevelopment())
 {
 	app.UseOutputCaching();
+	app.UseOutputCache();
 }
+
+IOutputCacheStore outputCacheStore = app.Services.GetRequiredService<IOutputCacheStore>();
+packageHelper.PackagesChanged += () => outputCacheStore.EvictByTagAsync("packages", default).AsTask().GetAwaiter().GetResult();
 
 app.UseRewriter(rewriteOptions);
 

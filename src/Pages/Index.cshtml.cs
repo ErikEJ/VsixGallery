@@ -7,10 +7,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-using WebEssentials.AspNetCore.OutputCaching;
-
 namespace VsixGallery.Pages
 {
+	[Microsoft.AspNetCore.OutputCaching.OutputCache(PolicyName = "Index")]
 	public class IndexModel : PageModel
 	{
 		private const int _pageSize = 18;
@@ -27,7 +26,6 @@ namespace VsixGallery.Pages
 
 		public void OnGet([FromQuery] int page = 1)
 		{
-			HttpContext.EnableOutputCaching(TimeSpan.FromDays(7), fileProvider: _helper.FileProvider, fileDependencies: "*", varyByParam: "page");
 			List<Package> packages = [.. _helper.PackageCache.Where(p => !p.Unlisted)];
 
 			int totalCount = packages.Count;

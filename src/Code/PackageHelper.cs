@@ -59,6 +59,9 @@ namespace VsixGallery
 
 		public IFileProvider FileProvider { get; }
 
+		/// <summary>Raised after the in-memory package cache has been modified.</summary>
+		public event Action? PackagesChanged;
+
 		public IReadOnlyList<Package> PackageCache
 		{
 			get {
@@ -402,6 +405,7 @@ namespace VsixGallery
 					{
 						_cache.Remove(package);
 					}
+					PackagesChanged?.Invoke();
 				}
 				catch (Exception ex)
 				{
@@ -444,6 +448,8 @@ namespace VsixGallery
 				_cache.RemoveAll(p => p.ID == package.ID);
 				_cache.Add(package);
 			}
+
+			PackagesChanged?.Invoke();
 		}
 
 		// Resizes the icon to 135x135 (1.5× the 90px display size) and encodes it as
@@ -601,6 +607,8 @@ namespace VsixGallery
 				{
 					_cache.RemoveAll(p => p.ID == id);
 				}
+
+				PackagesChanged?.Invoke();
 			}
 			finally
 			{
@@ -698,6 +706,8 @@ namespace VsixGallery
 						_cache.RemoveAll(p => p.ID == restored.ID);
 						_cache.Add(restored);
 					}
+
+					PackagesChanged?.Invoke();
 				}
 			}
 			finally
