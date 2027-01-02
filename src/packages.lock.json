@@ -1,0 +1,153 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net10.0": {
+      "Azure.ImageOptimizer": {
+        "type": "Direct",
+        "requested": "[1.1.0.39, )",
+        "resolved": "1.1.0.39",
+        "contentHash": "WgPd6VZqdlLAz6LhTbsijH8ddHjlHs/bikcuv8VcCvQY4FhmD7MN5/9Uf5YZ4X3qo+btZBJfd86ZGpdWMkhHgA=="
+      },
+      "HtmlSanitizer": {
+        "type": "Direct",
+        "requested": "[11.0.88, )",
+        "resolved": "11.0.88",
+        "contentHash": "xmXOPBWcmG73SWKHh6o+94cCAwhocx9omAsImYbnBS6g1zfuoEWWiOEKKf7GeRZNprUVlauZWUDVyBWf3DV3nQ==",
+        "dependencies": {
+          "AngleSharp": "1.11.1",
+          "AngleSharp.Css": "1.6.0"
+        }
+      },
+      "Microsoft.AspNetCore.Mvc.Razor.RuntimeCompilation": {
+        "type": "Direct",
+        "requested": "[10.0.16, )",
+        "resolved": "10.0.16",
+        "contentHash": "M9CLXlORAEBDhdZdIpBz+I+WeIb0Dl9vH1vCcO9uaNFdinL34iTtqpfrx6REka07wmqoAsG/fCZ7ieqsJtxVCQ==",
+        "dependencies": {
+          "Microsoft.AspNetCore.Mvc.Razor.Extensions": "6.0.0",
+          "Microsoft.CodeAnalysis.Razor": "6.0.0",
+          "Microsoft.Extensions.DependencyModel": "10.0.16"
+        }
+      },
+      "SkiaSharp": {
+        "type": "Direct",
+        "requested": "[4.159.0, )",
+        "resolved": "4.159.0",
+        "contentHash": "8vtRQYuOVdK9PzZ4R9bdyc9JCDclakO1JmMMSR90ODDaLnPRd1+7R3nAjCNWMIBJfsmPZ9hJNK356o3TETE6RQ==",
+        "dependencies": {
+          "SkiaSharp.NativeAssets.Win32": "4.159.0",
+          "SkiaSharp.NativeAssets.macOS": "4.159.0"
+        }
+      },
+      "SkiaSharp.NativeAssets.Linux": {
+        "type": "Direct",
+        "requested": "[4.159.0, )",
+        "resolved": "4.159.0",
+        "contentHash": "gnBYeymB1iHntdZJEDEOcELRGjZnXRypMLTvL2xVg73AOFJpasPsdhhjd+eZNuhougZTfUeMty1SqW4Zrafz5A=="
+      },
+      "WebMarkupMin.AspNetCoreLatest": {
+        "type": "Direct",
+        "requested": "[2.25.0, )",
+        "resolved": "2.25.0",
+        "contentHash": "UORkFUSnGHz0juAtgJNfFjVD3c4UZi2/b+6h2eVNqZkKHtsm/8xdWTno+gcjiwEFU4YEbaJiK/Q2j6S3CK9mqQ==",
+        "dependencies": {
+          "WebMarkupMin.AspNet.Common": "2.25.0"
+        }
+      },
+      "AdvancedStringBuilder": {
+        "type": "Transitive",
+        "resolved": "0.2.0",
+        "contentHash": "+XOjGvq+4pnmAWLLUimuINKsQTHEqxuA6eDkqUmzIBEsQH1Uz55nGmgVHE6QsocOk1BGnu1janyPeH+cOt00Tg=="
+      },
+      "AngleSharp": {
+        "type": "Transitive",
+        "resolved": "1.11.1",
+        "contentHash": "BskcFc5NYE33WUoUQyL3xOimeaWRlkV7pSdEfgVal20l9qoS/L1dwDBxug9nGVzWk7FF68HPtHWD6XgjrK1x3w=="
+      },
+      "AngleSharp.Css": {
+        "type": "Transitive",
+        "resolved": "1.6.0",
+        "contentHash": "/pRwfOYGTSsKrRvoKWvATYQeEwW7gvREqzXQe/wYM2wm3Il4t2U2H9KNAyOIgxNlDbUKpAJUStlMcCDnpmGoZw==",
+        "dependencies": {
+          "AngleSharp": "[1.11.0, 2.0.0)"
+        }
+      },
+      "Microsoft.AspNetCore.Mvc.Razor.Extensions": {
+        "type": "Transitive",
+        "resolved": "6.0.0",
+        "contentHash": "M0h+ChPgydX2xY17agiphnAVa/Qh05RAP8eeuqGGhQKT10claRBlLNO6d2/oSV8zy0RLHzwLnNZm5xuC/gckGA==",
+        "dependencies": {
+          "Microsoft.AspNetCore.Razor.Language": "6.0.0",
+          "Microsoft.CodeAnalysis.Razor": "6.0.0"
+        }
+      },
+      "Microsoft.AspNetCore.Razor.Language": {
+        "type": "Transitive",
+        "resolved": "6.0.0",
+        "contentHash": "yCtBr1GSGzJrrp1NJUb4ltwFYMKHw/tJLnIDvg9g/FnkGIEzmE19tbCQqXARIJv5kdtBgsoVIdGLL+zmjxvM/A=="
+      },
+      "Microsoft.CodeAnalysis.Analyzers": {
+        "type": "Transitive",
+        "resolved": "3.3.2",
+        "contentHash": "7xt6zTlIEizUgEsYAIgm37EbdkiMmr6fP6J9pDoKEpiGM4pi32BCPGr/IczmSJI9Zzp0a6HOzpr9OvpMP+2veA=="
+      },
+      "Microsoft.CodeAnalysis.Common": {
+        "type": "Transitive",
+        "resolved": "4.0.0",
+        "contentHash": "d02ybMhUJl1r/dI6SkJPHrTiTzXBYCZeJdOLMckV+jyoMU/GGkjqFX/sRbv1K0QmlpwwKuLTiYVQvfYC+8ox2g==",
+        "dependencies": {
+          "Microsoft.CodeAnalysis.Analyzers": "3.3.2"
+        }
+      },
+      "Microsoft.CodeAnalysis.CSharp": {
+        "type": "Transitive",
+        "resolved": "4.0.0",
+        "contentHash": "2UVTGtyQGgTCazvnT6t82f+7AV2L+kqJdyb61rT9GQed4yK+tVh5IkaKcsm70VqyZQhBbDqsfZFNHnY65xhrRw==",
+        "dependencies": {
+          "Microsoft.CodeAnalysis.Common": "[4.0.0]"
+        }
+      },
+      "Microsoft.CodeAnalysis.Razor": {
+        "type": "Transitive",
+        "resolved": "6.0.0",
+        "contentHash": "uqdzuQXxD7XrJCbIbbwpI/LOv0PBJ9VIR0gdvANTHOfK5pjTaCir+XcwvYvBZ5BIzd0KGzyiamzlEWw1cK1q0w==",
+        "dependencies": {
+          "Microsoft.AspNetCore.Razor.Language": "6.0.0",
+          "Microsoft.CodeAnalysis.CSharp": "4.0.0",
+          "Microsoft.CodeAnalysis.Common": "4.0.0"
+        }
+      },
+      "Microsoft.Extensions.DependencyModel": {
+        "type": "Transitive",
+        "resolved": "10.0.16",
+        "contentHash": "MTCvZDWqNy4bLfR2fHpndBnbBEz518Ptme0rpIZC1RFY1j5juGv8TLjk8JDlpF1s424bqza/50aGfPTOQqR/1g=="
+      },
+      "SkiaSharp.NativeAssets.macOS": {
+        "type": "Transitive",
+        "resolved": "4.159.0",
+        "contentHash": "s3n/xJPxbEFISW9bd+MJFtzpMxuKkF5LLEeFPQndhaC3m2FmAAJ9mvmpPBecCdzQc/r9GOv1eYgwSkd41vimVw=="
+      },
+      "SkiaSharp.NativeAssets.Win32": {
+        "type": "Transitive",
+        "resolved": "4.159.0",
+        "contentHash": "CaXGpYyLv7z3NDnZXmT2p+NeDJXFhjmcunNH9Q0rYS98iRYF2cNNK44YoF63oVYarFSNJzIPE+IyobGHG3TzsA=="
+      },
+      "WebMarkupMin.AspNet.Common": {
+        "type": "Transitive",
+        "resolved": "2.25.0",
+        "contentHash": "fehMRZYA0OgLVLTs3sNmHUs0OtIEZJbaqVdh70lAzkmOkfnnW1gDSfbHFX0nNvK+Oqzdpeg4mvdDJwW8h+BIPw==",
+        "dependencies": {
+          "WebMarkupMin.Core": "2.25.0"
+        }
+      },
+      "WebMarkupMin.Core": {
+        "type": "Transitive",
+        "resolved": "2.25.0",
+        "contentHash": "VZpo2YwHW0/it+cungywzEUS7UNrhh2na7NQPz5b78+IGmvDM7ltfhD/ybjbzTXMk9W26VHpDFHicE4a+X3BFw==",
+        "dependencies": {
+          "AdvancedStringBuilder": "0.2.0"
+        }
+      }
+    }
+  }
+}

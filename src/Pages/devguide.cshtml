@@ -1,6 +1,9 @@
 @page
 @{
     ViewData["Title"] = "Add your extension";
+    ViewData["Description"] = "Publish a Visual Studio extension to Open VSIX Gallery manually or from GitHub Actions, PowerShell, curl, or AppVeyor.";
+    ViewData["CanonicalPath"] = "/devguide";
+    ViewData["ContentClass"] = "guide-page";
 }
 
 <h1>Add your extension</h1>
@@ -20,6 +23,7 @@
     <li><a href="#manage">Managing your extension</a></li>
     <li><a href="#unlisted">Unlisted extensions</a></li>
     <li><a href="#badges">Show a version badge</a></li>
+    <li><a href="/guidelines">Validation guidelines</a></li>
 </ol>
 
 <section id="how-it-works">
@@ -28,7 +32,7 @@
     <p>
         Publishing is a single <code>POST</code> to
         <code>https://www.vsixgallery.com/api/upload</code> with the <code>.vsix</code>
-        file as the request body. The server reads the manifest, stores the package,
+        file as a multipart form upload. The server reads the manifest, stores the package,
         and returns a JSON response with the extension URL and a manage URL.
     </p>
 
@@ -48,8 +52,10 @@
             <code>?issuetracker=&lt;url&gt;</code> &mdash; the issue tracker URL.
         </li>
         <li>
-            <code>?readmeUrl=&lt;url&gt;</code> &mdash; a URL to a <code>README.md</code>
-            that should be rendered on the extension details page.
+            <code>?readmeUrl=&lt;url-or-path&gt;</code> &mdash; an HTTPS URL on
+            <code>raw.githubusercontent.com</code> or <code>gist.githubusercontent.com</code>,
+            or a path such as <code>main/README.md</code> relative to the GitHub repository
+            supplied by <code>repo</code>.
         </li>
     </ul>
 
@@ -66,35 +72,58 @@
         Useful for one-off uploads or for trying the API before wiring it into a build.
     </p>
 
-<pre>curl -X POST "https://www.vsixgallery.com/api/upload?repo=https://github.com/me/MyExtension" \
+<pre>curl --fail-with-body -X POST "https://www.vsixgallery.com/api/upload?repo=https://github.com/me/MyExtension" \
      -H "X-Manage-Token: my-secret-token" \
-     --data-binary @@MyExtension.vsix</pre>
+     -F "file=@@MyExtension.vsix"</pre>
 
     <p>
-        The response is JSON containing the extension page URL and the manage URL.
+        The response is JSON containing the extension page URL, manage URL, and any
+        non-blocking quality warnings found while inspecting the package.
         On the very first upload of a new extension ID, if you didn&rsquo;t supply
         <code>X-Manage-Token</code>, the manage URL will contain a one-time token
         as a query string &mdash; save the URL.
     </p>
+
+    <details class="example">
+        <summary>Example upload response with validation warnings</summary>
+<pre>{
+  "id": "Example.Extension",
+  "name": "Example Extension",
+  "version": "1.0",
+  "manageUrl": "https://www.vsixgallery.com/extension/Example.Extension/manage",
+  "validation": [
+    {
+      "severity": "warning",
+      "code": "icon.invalid-dimensions",
+      "message": "The source icon is 48x48px. For best results, use 128x128 pixels or larger. Larger images are supported but are never displayed above 128x128 pixels."
+    }
+  ]
+}</pre>
+    </details>
+
+    <p>
+        Warnings do not prevent publication. Invalid or unsafe packages are rejected with
+        HTTP <code>400</code> and expose the same <code>validation</code> shape through
+        the response&rsquo;s Problem Details object. See the
+        <a href="/guidelines">validation guidelines</a> for every warning rule and its justification.
+    </p>
 </section>
 
 <section id="powershell">
-    <h2>Use PowerShell</h2>
-
-    <p>First you must execute the VSIX script:</p>
-
-<pre>(new-object Net.WebClient).DownloadString("https://raw.github.com/madskristensen/ExtensionScripts/master/AppVeyor/vsix.ps1") | iex</pre>
-
-    <p>That allows you to call methods to upload the .vsix extension file to the gallery:</p>
-
-<pre>Vsix-PublishToGallery</pre>
+    <h2>Upload with PowerShell</h2>
 
     <p>
-        That will find all .vsix files in the working directory recursively and upload them.
-        To specify the path, simply pass it in as the first parameter:
+        PowerShell 7 can upload the VSIX directly, without downloading or executing a remote script.
+        Store the manage token in a secret environment variable rather than in source control.
     </p>
 
-<pre>Vsix-PublishToGallery .\src\WebCompilerVsix\**\*.vsix</pre>
+<pre>$headers = @@{ "X-Manage-Token" = $env:VSIX_GALLERY_TOKEN }
+$form = @@{ file = Get-Item ".\src\bin\Release\MyExtension.vsix" }
+Invoke-RestMethod `
+    -Uri "https://www.vsixgallery.com/api/upload?repo=https://github.com/me/MyExtension" `
+    -Method Post `
+    -Headers $headers `
+    -Form $form</pre>
 </section>
 
 <section id="github-actions">
@@ -107,9 +136,22 @@
         action wraps the <code>POST /api/upload</code> call described above.
     </p>
 
+    <h3>Add publishing to an existing workflow</h3>
     <p>
-        Create a file at <code>.github/workflows/build.yaml</code> in your repository
-        with the following content:
+        If your workflow already builds a VSIX, add this step after the build. Store the manage
+        token as a repository secret named <code>VSIX_GALLERY_TOKEN</code>.
+    </p>
+
+<pre>- name: Upload to Open VSIX Gallery
+  uses: madskristensen/publish-vsixgallery@@v1
+  with:
+    vsix-file: src\bin\Release\MyExtension.vsix
+    manage-token: ${{ secrets.VSIX_GALLERY_TOKEN }}</pre>
+
+    <p>
+        If you need a complete starting point, create
+        <code>.github/workflows/build.yaml</code> and adapt the following workflow to your
+        solution, project paths, branch name, and publishing secrets:
     </p>
 
     <details class="example">
@@ -204,7 +246,7 @@ jobs:
         uses: madskristensen/publish-vsixgallery@v1
         with:
           vsix-file: ${{ github.event.repository.name }}.vsix
-          manage-token: ${{ secrets.VS_PUBLISHER_ACCESS_TOKEN }}
+          manage-token: ${{ secrets.VSIX_GALLERY_TOKEN }}
 
       - name: Publish extension to Marketplace
         if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release]') }}
@@ -241,7 +283,6 @@ jobs:
     <ul>
         <li><a href="https://github.com/madskristensen/InstaSearch/blob/master/.github/workflows/build.yaml">InstaSearch</a></li>
         <li><a href="https://github.com/madskristensen/AddAnyFile/blob/master/.github/workflows/build.yaml">Add Any File</a></li>
-        <li><a href="https://github.com/madskristensen/EditorConfig/blob/master/.github/workflows/build.yaml">EditorConfig</a></li>
     </ul>
 </section>
 
@@ -266,17 +307,11 @@ jobs:
         <summary>appveyor.yml example</summary>
 <pre>version: 1.0.{build}
 
-install:
-  - ps: (new-object Net.WebClient).DownloadString("https://raw.github.com/madskristensen/ExtensionScripts/master/AppVeyor/vsix.ps1") | iex
-
-before_build:
-  - ps: Vsix-IncrementVsixVersion | Vsix-UpdateBuildVersion
-
 build_script:
   - msbuild /p:configuration=Release /p:DeployExtension=false /p:ZipPackageCompressionLevel=normal /v:m
 
 after_test:
-  - ps: Vsix-PushArtifacts | Vsix-PublishToGallery
+  - cmd: curl.exe --fail-with-body -X POST "https://www.vsixgallery.com/api/upload" -H "X-Manage-Token: %VSIX_GALLERY_TOKEN%" -F "file=@@src\bin\Release\MyExtension.vsix"
 </pre>
     </details>
 
@@ -284,7 +319,6 @@ after_test:
 
     <ul>
         <li><a href="https://github.com/madskristensen/WebEssentials2019/blob/master/appveyor.yml">Web Essentials 2019</a></li>
-        <li><a href="https://github.com/jaredpar/VsVim/blob/master/appveyor.yml">VsVim</a></li>
     </ul>
 </section>
 
@@ -295,9 +329,8 @@ after_test:
         Every extension has a manage page at
         <code>https://www.vsixgallery.com/extension/&lt;id&gt;/manage</code>
         where you (the publisher) can delete it. Access is gated by a per-extension
-        <strong>manage token</strong> that acts as a password. The token is a soft
-        &ldquo;don&rsquo;t let randos delete my listing&rdquo; speed bump &mdash;
-        not strong authentication.
+        <strong>manage token</strong> that acts as a password. Treat it like any other
+        publishing credential: store it in a secret manager and do not commit it to source control.
     </p>
 
     <p>How the token gets set depends on what you do at upload time. This applies
@@ -341,14 +374,12 @@ after_test:
     <h2>Unlisted extensions</h2>
 
     <p>
-        An unlisted extension is one that you need to know the direct link to, otherwise it won&rsquo;t show up anywhere.
-        The only places it will show up are:
+        An unlisted extension is hidden from discovery surfaces. You need its direct link to find it.
+        It remains available from:
     </p>
 
     <ul>
         <li>Direct link (example: vsixgallery.com/extension/[ID])</li>
-        <li>Author page</li>
-        <li>Author gallery feed</li>
         <li>Extension gallery feed</li>
     </ul>
 
@@ -357,6 +388,8 @@ after_test:
     <ul>
         <li>Front page</li>
         <li>Search results</li>
+        <li>Author page</li>
+        <li>Author gallery feed</li>
         <li>Main gallery feed</li>
     </ul>
 
@@ -411,4 +444,3 @@ after_test:
         <strong>Copy badge (PNG)</strong> and it&rsquo;s on your clipboard.
     </p>
 </section>
-
