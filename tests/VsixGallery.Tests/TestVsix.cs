@@ -28,7 +28,7 @@ internal static class TestVsix
 			    {iconElement}
 			  </Metadata>
 			  <Installation>
-			    <InstallationTarget Id="Microsoft.VisualStudio.Community" Version="[17.0,19.0)" />
+			    <InstallationTarget Id="Microsoft.VisualStudio.Ssms" Version="[17.0,19.0)" />
 			  </Installation>
 			</PackageManifest>
 			""";

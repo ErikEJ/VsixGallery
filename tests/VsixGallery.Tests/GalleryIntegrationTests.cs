@@ -97,7 +97,7 @@ public class GalleryIntegrationTests
 
 		Assert.Equal(HttpStatusCode.OK, home.StatusCode);
 		string homeHtml = await home.Content.ReadAsStringAsync();
-		Assert.Contains("Visual Studio extensions beyond the Marketplace", homeHtml);
+		Assert.Contains("SQL Server Management Studio extensions beyond the Marketplace", homeHtml);
 		string csp = Assert.Single(home.Headers.GetValues("Content-Security-Policy"));
 		Assert.Contains("script-src 'self'", csp);
 		Assert.Contains("style-src 'self'", csp);
@@ -124,7 +124,7 @@ public class GalleryIntegrationTests
 		Assert.DoesNotContain("Hidden.Extension", sitemapXml);
 
 		string authorHtml = await author.Content.ReadAsStringAsync();
-		Assert.Contains("<title>Extensions by Example Publisher | Open VSIX Gallery</title>", authorHtml);
+		Assert.Contains("<title>Extensions by Example Publisher | Open SSMS VSIX Gallery</title>", authorHtml);
 		Assert.DoesNotContain("Hidden Extension", authorHtml);
 		Assert.Contains("rel=canonical", authorHtml);
 		Assert.Contains("https://www.vsixgallery.com/author/Example%20Publisher", authorHtml);
@@ -132,7 +132,7 @@ public class GalleryIntegrationTests
 		Assert.Contains("\"@type\":\"BreadcrumbList\"", authorHtml);
 
 		string extensionHtml = await extension.Content.ReadAsStringAsync();
-		Assert.Contains("<title>Public Extension - Visual Studio extension | Open VSIX Gallery</title>", extensionHtml);
+		Assert.Contains("<title>Public Extension - Visual Studio extension | Open SSMS VSIX Gallery</title>", extensionHtml);
 		Assert.Contains("rel=canonical", extensionHtml);
 		Assert.Contains("https://www.vsixgallery.com/extension/Public.Extension", extensionHtml);
 		Assert.Contains("\"@type\":\"SoftwareApplication\"", extensionHtml);
@@ -146,7 +146,7 @@ public class GalleryIntegrationTests
 		Assert.Contains("guide-page", guideHtml);
 
 		string feedGuideHtml = await feedGuide.Content.ReadAsStringAsync();
-		Assert.Contains("Visual Studio Enterprise feature", feedGuideHtml);
+		Assert.Contains("SQL Server Management Studio", feedGuideHtml);
 		Assert.Contains("guide-page", feedGuideHtml);
 
 		string guidelinesHtml = await guidelines.Content.ReadAsStringAsync();

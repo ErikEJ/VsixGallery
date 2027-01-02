@@ -78,6 +78,9 @@ public class SafeArchiveExtractorTests
 			  <Identifier Id="Dot.Reference"><Name>Dot references</Name><Version>1.0</Version><Author>Publisher</Author>
 				<Description>Contained metadata paths</Description><Icon>{icon}</Icon><License>{license}</License>
 			  </Identifier>
+			  <Installation>
+				<InstallationTarget Id="Microsoft.VisualStudio.Ssms" Version="[17.0,19.0)" />
+			  </Installation>
 			</Vsix>
 			"""),
 			("Resources/Icon.png", "image"), ("License.txt", "MIT license"), ("payload.dll", "unused"));
@@ -164,6 +167,9 @@ public class SafeArchiveExtractorTests
 			  <Identifier Id="Legacy.Extension"><Name>Legacy</Name><Version>1.0</Version><Author>Publisher</Author>
 				<Description>Legacy description</Description><Icon>missing.png</Icon><License>license.txt</License>
 			  </Identifier>
+			  <Installation>
+				<InstallationTarget Id="Microsoft.VisualStudio.Ssms" Version="[17.0,19.0)" />
+			  </Installation>
 			</Vsix>
 			"""),
 			("LICENSE.txt", "legacy license"), ("unused.dll", "unused"));

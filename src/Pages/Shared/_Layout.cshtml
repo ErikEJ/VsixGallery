@@ -6,14 +6,14 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     @{
-        string siteName = ViewData["SiteName"]?.ToString() ?? "Open VSIX Gallery";
+        string siteName = ViewData["SiteName"]?.ToString() ?? "Open SSMS VSIX Gallery";
         string pageTitle = ViewData["Title"]?.ToString() ?? siteName;
         string documentTitle = string.Equals(pageTitle, siteName, StringComparison.Ordinal)
             ? siteName
             : $"{pageTitle} | {siteName}";
     }
     <title>@documentTitle</title>
-    <meta name="description" content="@(ViewData["Description"] ?? "An alternative Visual Studio extension gallery for nightly builds.")" />
+    <meta name="description" content="@(ViewData["Description"] ?? "An alternative SQL Server Management Studio extension gallery for nightly builds.")" />
     @{
         string publicOrigin = _publicUrl.GetOrigin(Context.Request);
         string canonicalPath = ViewData["CanonicalPath"] as string ?? Context.Request.Path;
@@ -43,7 +43,7 @@
         string feedTitle = ViewData["FeedTitle"] as string ?? "Gallery feed";
         string? pageDescription = ViewData["Description"]?.ToString();
         string socialTitle = documentTitle;
-        string socialDescription = pageDescription ?? "An alternative Visual Studio extension gallery for nightly builds.";
+        string socialDescription = pageDescription ?? "An alternative SQL Server Management Studio extension gallery for nightly builds.";
         string twitterCard = ViewData["TwitterCard"] as string ?? "summary_large_image";
         string socialImagePath = ViewData["Image"] as string ?? "/social/default.png";
         int socialImageWidth = ViewData["ImageWidth"] is int w ? w : VsixGallery.SocialCardRenderer.Width;
@@ -61,7 +61,7 @@
 
     <meta property="og:title" content="@socialTitle" />
     <meta property="og:description" content="@socialDescription" />
-    <meta property="og:site_name" content="@(ViewData["SiteName"] ?? "VSIX Gallery")" />
+    <meta property="og:site_name" content="@(ViewData["SiteName"] ?? "Open SSMS VSIX Gallery")" />
     <meta property="og:image:alt" content="@pageTitle" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="@canonicalUrl" />
