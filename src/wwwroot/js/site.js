@@ -106,7 +106,7 @@
             var origin = window.location.origin;
             var badgeUrl = origin + '/badge/' + encodeURIComponent(id) + '.' + format;
             var pageUrl = origin + '/extension/' + encodeURIComponent(id) + '/';
-            var markdown = '[![Install from VSIX Gallery](' + badgeUrl + ')](' + pageUrl + ')';
+            var markdown = '[![Install from SSMS VSIX Gallery](' + badgeUrl + ')](' + pageUrl + ')';
 
             if (!navigator.clipboard) {
                 btn.textContent = 'Copy unavailable';

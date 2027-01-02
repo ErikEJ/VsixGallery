@@ -1,7 +1,7 @@
 @page
 @{
     ViewData["Title"] = "Set up gallery feed";
-    ViewData["Description"] = "Connect Open VSIX Gallery to Visual Studio to receive updates for nightly and independently published extensions.";
+    ViewData["Description"] = "Connect Open SSMS VSIX Gallery to SQL Server Management Studio to receive updates for nightly and independently published extensions.";
     ViewData["CanonicalPath"] = "/feedguide";
     ViewData["ContentClass"] = "guide-page";
 }
@@ -9,21 +9,20 @@
 <h1>Set up gallery feed</h1>
 
 <p>
-    Add Open VSIX Gallery as an extension source to discover independently published extensions
-    and receive updates for extensions you already have installed.
+    SQL Server Management Studio is capable of subscribing to extension feeds, so you will be notified
+    of any updates to extensions found in this gallery. You will only be notified of any updates to extensions that you already have installed.
 </p>
 
 <section>
-    <h2>Get the Open VSIX Gallery extension</h2>
+    <h2>Get the Open SSMS VSIX Gallery extension</h2>
     <p>
         To get automatic updates to installed extensions that publish nightly builds to this website,
         simply install the
         <a href="https://marketplace.visualstudio.com/items?itemName=MadsKristensen.VSIXGallery-nightlybuilds">
-            Open VSIX Gallery
+            Open SSMS VSIX Gallery
         </a>
-        extension. It registers the main feed in Visual Studio for you and is the easiest option
-        for all Visual Studio editions. Visual Studio Enterprise users can instead choose specific
-        feeds with the manual setup below.
+        extension. The extension just registers the main feed into SQL Server Management Studio for you, so you don't have to do it
+        manually. If you want to make any customizations instead, please continue reading.
     </p>
 </section>
 
@@ -35,8 +34,8 @@
         <dt>The main feed</dt>
         <dd>
             By subscribing to the <a href="/feed/">main feed</a> you will be notified by
-            Visual Studio whenever a listed extension in this gallery is updated. This is the
-            best choice for most users.
+            SQL Server Management Studio whenever any of the extensions in this gallery are updated. The feed
+            contains all extensions available.
         </dd>
 
         <dt>Feed per author</dt>
@@ -54,22 +53,19 @@
 </section>
 
 <section>
-    <h2>Set up a feed manually</h2>
+    <h2>Setup</h2>
+    <p>In SQL Server Management Studio go to <strong>Tools -> Options -> Environment -> Extensions and Updates</strong>.</p>
+    <p><img src="/img/visual-studio-options-dialog.png?v=1" alt="SQL Server Management Studio options dialog" /></p>
+
+    <p>Click the <strong>Add</strong> button and fill in the name and URL fields.</p>
+    <p><strong>Name</strong>: Give it a name you like</p>
+    <p><strong>URL</strong>: Could be the main feed <a href="/feed/">https://www.vsixgallery.com/feed/</a></p>
+    <p>And finally click the <strong>Apply</strong> button.</p>
+
     <p>
-        Additional extension galleries are a Visual Studio Enterprise feature. If you use another
-        edition, install the extension above instead. In Visual Studio, open
-        <strong>Tools &gt; Options &gt; Environment &gt; Extensions</strong>. Under
-        <strong>Additional Extension Galleries</strong>, select <strong>Add</strong>.
+        That's it. You've now added the nightly feed to SQL Server Management Studio and updates will start to show up in
+        <strong>Tools -> Extensions and Updates</strong> dialog
     </p>
-    <ol>
-        <li>Enter a descriptive name, such as <strong>Open VSIX Gallery</strong>.</li>
-        <li>Enter the feed URL. For the main feed, use <a href="/feed/">https://www.vsixgallery.com/feed/</a>.</li>
-        <li>Select <strong>OK</strong> to save the gallery.</li>
-    </ol>
-    <p>
-        See Microsoft&rsquo;s
-        <a href="https://learn.microsoft.com/visualstudio/ide/configure-extension-update-options#add-private-extension-galleries"
-           rel="noopener noreferrer">extension gallery documentation</a>
-        for the current Visual Studio instructions.
-    </p>
+
+    <p><img src="/img/visual-studio-extensions-updates.png?v=1" alt="SQL Server Management Studio Extensions and Updates" /></p>
 </section>

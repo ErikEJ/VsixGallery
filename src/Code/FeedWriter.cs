@@ -22,13 +22,13 @@ namespace VsixGallery
 			{
 				writer.WriteStartElement("feed", "http://www.w3.org/2005/Atom");
 
-				writer.WriteElementString("title", "VSIX Gallery");
+				writer.WriteElementString("title", "SSMS VSIX Gallery");
 				writer.WriteElementString("id", "5a7c2525-ddd8-4c44-b2e3-f57ba01a0d81");
 				DateTime updated = packages.Length == 0
 					? DateTime.UnixEpoch
 					: packages.Max(p => p.DatePublished).ToUniversalTime();
 				writer.WriteElementString("updated", updated.ToString("yyyy-MM-ddTHH:mm:ssZ"));
-				writer.WriteElementString("subtitle", "Add this feed to Visual Studio's extension manager from Tools -> Options -> Environment -> Extensions and Updates");
+				writer.WriteElementString("subtitle", "Add this feed to SQL Server Management Studio's extension manager from Tools -> Options -> Environment -> Extensions and Updates");
 
 				writer.WriteStartElement("link");
 				writer.WriteAttributeString("rel", "alternate");

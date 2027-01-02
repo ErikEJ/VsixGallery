@@ -23,7 +23,7 @@ public class VsixManifestParserTests
 			    <MoreInfo>https://github.com/example/project</MoreInfo>
 			  </Metadata>
 			  <Installation>
-			    <InstallationTarget Id="Microsoft.VisualStudio.Community" Version="[17.0,19.0)">
+			    <InstallationTarget Id="Microsoft.VisualStudio.Ssms" Version="[17.0,19.0)">
 			      <ProductArchitecture>arm64</ProductArchitecture>
 			    </InstallationTarget>
 			  </Installation>
