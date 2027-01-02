@@ -43,7 +43,9 @@ namespace VsixGallery
 		public string? Repo { get; set; }
 		public string? IssueTracker { get; set; }
 		public string? ReadmeUrl { get; set; }
+		public string? Sha256 { get; set; }
 		public ExtensionList? ExtensionList { get; set; }
+		public IReadOnlyList<ValidationFinding> Validation { get; set; } = [];
 
 			/// <summary>
 			/// Transient management URL returned only in the upload response.
@@ -63,9 +65,6 @@ namespace VsixGallery
 			/// </summary>
 			[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
 			public bool ManageTokenIncludedInUrl { get; set; }
-
-			[JsonIgnore]
-			public IEnumerable<string>? Errors { get; set; }
 
 			/// <summary>
 			/// The size of the VSIX file in bytes.
@@ -160,19 +159,19 @@ namespace VsixGallery
 		}
 
 		public string DownloadLink =>
-			$"/extensions/{ID}/{Uri.EscapeDataString((Name ?? string.Empty) + " ")}v{Version}.vsix";
+			$"/extensions/{Uri.EscapeDataString(ID ?? string.Empty)}/{Uri.EscapeDataString((Name ?? string.Empty) + " ")}v{Version}.vsix";
 
 		public string DetailsLink =>
-			$"/extension/{ID}";
+			$"/extension/{Uri.EscapeDataString(ID ?? string.Empty)}";
 
 		public string ManagePageLink =>
-			$"/extension/{ID}/manage";
+			$"/extension/{Uri.EscapeDataString(ID ?? string.Empty)}/manage";
 
 		public string FeedLink =>
-			$"/feed/extension/{ID}";
+			$"/feed/extension/{Uri.EscapeDataString(ID ?? string.Empty)}";
 
 		public bool HasValidatorErrors =>
-			Errors?.Any() == true;
+			Validation.Count > 0;
 
 		public bool Unlisted =>
 			!string.IsNullOrEmpty(Tags) && Tags.Contains("unlisted", StringComparison.OrdinalIgnoreCase);

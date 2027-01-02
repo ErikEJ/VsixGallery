@@ -1,42 +1,44 @@
 ﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.OutputCaching;
 
 using System.Linq;
 
 namespace VsixGallery.Controllers
 {
+	[OutputCache(PolicyName = PackageHelper.GalleryGeneratedCachePolicy)]
 	[Route("feed")]
 	public class FeedController : Controller
 	{
 		private readonly PackageHelper _helper;
 		private readonly FeedWriter _feed;
+		private readonly PublicUrl _publicUrl;
 
-		public FeedController(PackageHelper helper)
+		public FeedController(PackageHelper helper, PublicUrl publicUrl)
 		{
 			_helper = helper;
+			_publicUrl = publicUrl;
 			_feed = new FeedWriter();
 		}
 
 		[HttpGet("")]
 		public IActionResult Index()
 		{
-			Response.ContentType = "text/xml";
-			Package[] packages = [.. _helper.PackageCache
-				.Where(p => !p.Unlisted)
-				.OrderByDescending(p => p.DatePublished)];
+			Response.ContentType = "application/atom+xml; charset=utf-8";
+			IReadOnlyList<Package> packages = _helper.ListedPackages;
 
 			if (this.IsConditionalGet(packages))
 			{
 				return new EmptyResult();
 			}
 
-			string baseUrl = Request.Scheme + "://" + Request.Host;
-			return Content(_feed.GetFeed(baseUrl, packages));
+			string baseUrl = _publicUrl.GetOrigin(Request);
+			return Content(_feed.GetFeed(baseUrl, [.. packages]));
 		}
 
 		[HttpGet("extension/{id}")]
 		public IActionResult Extension(string id)
 		{
-			Response.ContentType = "text/xml";
+			Response.ContentType = "application/atom+xml; charset=utf-8";
 
 			if (!string.IsNullOrEmpty(id))
 			{
@@ -52,7 +54,7 @@ namespace VsixGallery.Controllers
 					return new EmptyResult();
 				}
 
-				string baseUrl = Request.Scheme + "://" + Request.Host;
+				string baseUrl = _publicUrl.GetOrigin(Request);
 				return Content(_feed.GetFeed(baseUrl, package));
 			}
 
@@ -62,14 +64,12 @@ namespace VsixGallery.Controllers
 		[HttpGet("author/{id}")]
 		public IActionResult Author(string id)
 		{
-			Response.ContentType = "text/xml";
-			string baseUrl = Request.Scheme + "://" + Request.Host;
+			Response.ContentType = "application/atom+xml; charset=utf-8";
+			string baseUrl = _publicUrl.GetOrigin(Request);
 
 			if (!string.IsNullOrEmpty(id))
 			{
-				IOrderedEnumerable<Package> packages = _helper.PackageCache
-									  .Where(p => p.Author?.Equals(id, System.StringComparison.OrdinalIgnoreCase) == true)
-									  .OrderByDescending(p => p.DatePublished);
+				IReadOnlyList<Package> packages = _helper.GetPackagesByAuthor(id);
 
 				if (this.IsConditionalGet(packages))
 				{

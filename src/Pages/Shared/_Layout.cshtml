@@ -1,17 +1,34 @@
 @inject Microsoft.AspNetCore.Hosting.IWebHostEnvironment _env
+@inject VsixGallery.PublicUrl _publicUrl
 <!DOCTYPE html>
 <html lang="en">
 <head prefix="og: http://ogp.me/ns#">
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>@ViewData["Title"]</title>
+    @{
+        string siteName = ViewData["SiteName"]?.ToString() ?? "Open VSIX Gallery";
+        string pageTitle = ViewData["Title"]?.ToString() ?? siteName;
+        string documentTitle = string.Equals(pageTitle, siteName, StringComparison.Ordinal)
+            ? siteName
+            : $"{pageTitle} | {siteName}";
+    }
+    <title>@documentTitle</title>
     <meta name="description" content="@(ViewData["Description"] ?? "An alternative Visual Studio extension gallery for nightly builds.")" />
     @{
-        string inlineCss = VsixGallery.CssHelper.GetMinified(_env, "css/site.css");
+        string publicOrigin = _publicUrl.GetOrigin(Context.Request);
+        string canonicalPath = ViewData["CanonicalPath"] as string ?? Context.Request.Path;
+        string canonicalUrl = publicOrigin + canonicalPath;
     }
-    <style>@Html.Raw(inlineCss)</style>
+    <link href="~/css/site.css" rel="stylesheet" asp-append-version="true" />
     @await RenderSectionAsync("Styles", required: false)
-    <link rel="canonical" href="@($"{Context.Request.Scheme}://{Context.Request.Host}{Context.Request.Path}")" />
+    @if (ViewData["SuppressCanonical"] is not true)
+    {
+        <link rel="canonical" href="@canonicalUrl" />
+    }
+    @if (ViewData["Robots"] is string robots)
+    {
+        <meta name="robots" content="@robots" />
+    }
 
     <link rel="apple-touch-icon" href="~/img/icon-180x180.png" asp-append-version="true" />
     <link rel="icon" type="image/png" sizes="32x32" href="~/img/icon-32x32.png" asp-append-version="true" />
@@ -24,17 +41,14 @@
     @{
         string feedUrl = ViewData["FeedUrl"] as string ?? "/feed/";
         string feedTitle = ViewData["FeedTitle"] as string ?? "Gallery feed";
-        string pageTitle = ViewData["Title"]?.ToString() ?? string.Empty;
         string? pageDescription = ViewData["Description"]?.ToString();
-        string socialTitle = !string.IsNullOrWhiteSpace(pageDescription)
-            ? $"{pageTitle} – {pageDescription}"
-            : pageTitle;
+        string socialTitle = documentTitle;
         string socialDescription = pageDescription ?? "An alternative Visual Studio extension gallery for nightly builds.";
         string twitterCard = ViewData["TwitterCard"] as string ?? "summary_large_image";
         string socialImagePath = ViewData["Image"] as string ?? "/social/default.png";
         int socialImageWidth = ViewData["ImageWidth"] is int w ? w : VsixGallery.SocialCardRenderer.Width;
         int socialImageHeight = ViewData["ImageHeight"] is int h ? h : VsixGallery.SocialCardRenderer.Height;
-        string absoluteImage = $"{Context.Request.Scheme}://{Context.Request.Host}{socialImagePath}";
+        string absoluteImage = $"{publicOrigin}{socialImagePath}";
     }
     <link rel="alternate" type="application/atom+xml" title="@feedTitle" href="@feedUrl" />
 
@@ -50,13 +64,25 @@
     <meta property="og:site_name" content="@(ViewData["SiteName"] ?? "VSIX Gallery")" />
     <meta property="og:image:alt" content="@pageTitle" />
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="@($"{Context.Request.Scheme}://{Context.Request.Host}{Context.Request.Path}")" />
+    <meta property="og:url" content="@canonicalUrl" />
     <meta property="og:image" content="@absoluteImage" />
     <meta property="og:image:secure_url" content="@absoluteImage" />
     <meta property="og:image:width" content="@socialImageWidth" />
     <meta property="og:image:height" content="@socialImageHeight" />
+
+    @{
+        const string clarityBootstrap = "window.clarity=window.clarity||function(){(window.clarity.q=window.clarity.q||[]).push(arguments)};";
+        ViewContext.HttpContext.AddInlineScriptHash(clarityBootstrap);
+    }
+    <script>@Html.Raw(clarityBootstrap)</script>
+    <script async src="https://www.clarity.ms/tag/yigw7yp0j4"></script>
 </head>
 <body>
+    @{
+        string searchTerm = Context.Request.Path.StartsWithSegments("/search")
+            ? Context.Request.Query["q"].ToString()
+            : string.Empty;
+    }
     <a class="skip-link" href="#main-content">Skip to main content</a>
 
     <header>
@@ -78,7 +104,7 @@
             <div class="header-actions">
                 <form action="~/search/" method="get" role="search">
                     <label for="search">Search</label>
-                    <input type="search" id="search" value="@Context.Request.Query["q"]" name="q" placeholder="Search extensions..." required />
+                    <input type="search" id="search" value="@searchTerm" name="q" placeholder="Search extensions..." required />
                     <button type="submit">Search</button>
                 </form>
             </div>
@@ -96,10 +122,11 @@
             <div id="mobile-menu" class="mobile-menu" hidden>
                 <form action="~/search/" method="get" class="mobile-search" role="search">
                     <label for="mobile-search">Search</label>
-                    <input type="search" id="mobile-search" value="@Context.Request.Query["q"]" name="q" placeholder="Search extensions..." required size="20" />
+                    <input type="search" id="mobile-search" value="@searchTerm" name="q" placeholder="Search extensions..." required size="20" />
                     <button type="submit">Search</button>
                 </form>
                 <nav aria-label="Mobile">
+                    <a href="@(ViewData["FeedUrl"] as string ?? "/feed/")">Gallery Feed</a>
                     @if (ViewData["HideSetupLink"] is not true) {
                         <a href="~/feedguide">Setup Feed</a>
                     }
@@ -113,7 +140,7 @@
     <div class="mobile-menu-overlay" aria-hidden="true"></div>
 
     <main id="main-content" tabindex="-1">
-        <div class="container">
+        <div class="container @(ViewData["ContentClass"] ?? string.Empty)">
             @RenderBody()
         </div>
     </main>
@@ -127,6 +154,8 @@
             </p>
         </div>
     </footer>
+
+    <div id="site-status" class="sr-only" role="status" aria-live="polite"></div>
 
     @{
         string inlineJs = VsixGallery.JsHelper.GetMinified(_env, "js/site.js");

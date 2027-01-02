@@ -23,13 +23,11 @@ private const string BaseCspPrefix = "default-src 'self'; ";
 private const string BaseCspSuffix =
 "img-src 'self' data: https:; " +
 "font-src 'self'; " +
-"connect-src 'self' https://markdownservice.azurewebsites.net; " +
+"connect-src 'self' https://*.clarity.ms https://c.bing.com; " +
 "frame-ancestors 'none'; " +
 "base-uri 'self'; " +
 "form-action 'self'; " +
 "object-src 'none'; " +
-"require-trusted-types-for 'script'; " +
-"trusted-types markdown-html; " +
 "upgrade-insecure-requests";
 
 public static IApplicationBuilder UseSecurityHeaders(this IApplicationBuilder app)
@@ -60,7 +58,7 @@ string styleHashPart = styleHashes.Count > 0
 					? " " + string.Join(" ", styleHashes.ConvertAll(h => $"'sha256-{h}'"))
 					: string.Empty;
 
-headers["Content-Security-Policy"] = $"script-src 'self'{scriptHashPart}; style-src 'self' 'unsafe-inline'; {BaseCspPrefix}" + BaseCspSuffix;
+headers["Content-Security-Policy"] = $"script-src 'self' https://*.clarity.ms https://c.bing.com{scriptHashPart}; style-src 'self'{styleHashPart}; {BaseCspPrefix}" + BaseCspSuffix;
 }
 
 headers["X-Content-Type-Options"] = "nosniff";
@@ -71,7 +69,17 @@ headers["X-Content-Type-Options"] = "nosniff";
 // Replaces the Arr-Disable-Session-Affinity custom header from web.config.
 headers["Arr-Disable-Session-Affinity"] = "true";
 
-return Task.CompletedTask;
+				PathString path = context.Request.Path;
+				if (path.StartsWithSegments("/api") ||
+					path.StartsWithSegments("/feed") ||
+					path.StartsWithSegments("/badge") ||
+					path.StartsWithSegments("/social") ||
+					path.Value?.EndsWith(".vsix", StringComparison.OrdinalIgnoreCase) == true)
+				{
+					headers["X-Robots-Tag"] = "noindex, nofollow";
+				}
+
+				return Task.CompletedTask;
 });
 
 await next();
