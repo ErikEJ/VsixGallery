@@ -1,6 +1,9 @@
 @page
 @{
     ViewData["Title"] = "Set up gallery feed";
+    ViewData["Description"] = "Connect Open SSMS VSIX Gallery to SQL Server Management Studio to receive updates for nightly and independently published extensions.";
+    ViewData["CanonicalPath"] = "/feedguide";
+    ViewData["ContentClass"] = "guide-page";
 }
 
 <h1>Set up gallery feed</h1>
@@ -13,13 +16,13 @@
 <section>
     <h2>Get the Open SSMS VSIX Gallery extension</h2>
     <p>
-        To get automatic updates to any of your installed extensions that publishes their nightly builds to this website,
+        To get automatic updates to installed extensions that publish nightly builds to this website,
         simply install the
         <a href="https://marketplace.visualstudio.com/items?itemName=MadsKristensen.VSIXGallery-nightlybuilds">
             Open SSMS VSIX Gallery
         </a>
-        extension. The extension just registers the main feed into SQL Server Management Studio for you, so you don't have to do it 
-        manually. If you want to make any customizations instead, please continue reading. 
+        extension. The extension just registers the main feed into SQL Server Management Studio for you, so you don't have to do it
+        manually. If you want to make any customizations instead, please continue reading.
     </p>
 </section>
 
@@ -37,14 +40,14 @@
 
         <dt>Feed per author</dt>
         <dd>
-            Each extension author has their own feed, so you can choose to subsribe to one or more
-            authors' extensions.
+            Each author page links to a feed containing that author&rsquo;s listed extensions,
+            so you can follow only the publishers you trust.
         </dd>
 
         <dt>Feed for individual extension</dt>
         <dd>
-            If you're only interested in getting updates to specific extensions, then you can subsribe
-            to feeds for that one extension.
+            Each extension page links to its own feed. Use it when you only want updates for
+            one extension.
         </dd>
     </dl>
 </section>
@@ -53,7 +56,6 @@
     <h2>Setup</h2>
     <p>In SQL Server Management Studio go to <strong>Tools -> Options -> Environment -> Extensions and Updates</strong>.</p>
     <p><img src="/img/visual-studio-options-dialog.png?v=1" alt="SQL Server Management Studio options dialog" /></p>
-
 
     <p>Click the <strong>Add</strong> button and fill in the name and URL fields.</p>
     <p><strong>Name</strong>: Give it a name you like</p>
@@ -65,14 +67,5 @@
         <strong>Tools -> Extensions and Updates</strong> dialog
     </p>
 
-    <br />
-
-    <h3>Extensions and Updates</h3>
-    <p>
-        You can now see the updates coming in to the <strong>Tools -> Extensions and Updates</strong> dialog.
-    </p>
-
     <p><img src="/img/visual-studio-extensions-updates.png?v=1" alt="SQL Server Management Studio Extensions and Updates" /></p>
 </section>
-
-

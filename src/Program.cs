@@ -1,13 +1,15 @@
 using Microsoft.AspNetCore.Http.Features;
-using Microsoft.AspNetCore.OutputCaching;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.AspNetCore.Rewrite;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.FileProviders;
 
 using System.IO.Compression;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 using VsixGallery;
 
@@ -41,15 +43,50 @@ builder.Services.AddHsts(options =>
 	options.Preload = true;
 });
 
-builder.Services.AddOutputCaching();
-
-// The front page is tagged so it can be evicted as soon as the package cache changes,
-// rather than relying on file-system watchers that can fire before the cache is updated.
+builder.Services.AddSingleton<GalleryCacheVersion>();
+builder.Services.AddSingleton<GalleryOutputCachePolicy>();
 builder.Services.AddOutputCache(options =>
-	options.AddPolicy("Index", policy => policy
-		.Expire(TimeSpan.FromDays(7))
-		.SetVaryByQuery("page")
-		.Tag("packages")));
+{
+	options.SizeLimit = 32 * 1024 * 1024;
+	options.MaximumBodySize = 8 * 1024 * 1024;
+	options.AddPolicy(
+		"Gallery",
+		policy => policy
+			.Expire(TimeSpan.FromDays(7))
+			.SetVaryByQuery("page")
+			.VaryByValue(context =>
+			{
+				long version = context.RequestServices
+					.GetRequiredService<GalleryCacheVersion>()
+					.Value;
+				return new KeyValuePair<string, string>(
+					"generation",
+					version.ToString(CultureInfo.InvariantCulture));
+			})
+			.Tag(PackageHelper.GalleryCacheTag));
+	options.AddPolicy(
+		PackageHelper.GalleryPageCachePolicy,
+		policy => policy
+			.Expire(TimeSpan.FromHours(1))
+			.SetVaryByQuery(Array.Empty<string>())
+			.AddPolicy<GalleryOutputCachePolicy>());
+	options.AddPolicy(
+		PackageHelper.GalleryGeneratedCachePolicy,
+		policy => policy
+			.Expire(TimeSpan.FromDays(7))
+			.SetVaryByQuery("id")
+			.AddPolicy<GalleryOutputCachePolicy>());
+});
+builder.Services
+	.AddHealthChecks()
+	.AddCheck<ExtensionStorageHealthCheck>("extension_storage", tags: ["ready"]);
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<ReadmeCache>();
+builder.Services.AddHttpClient<ReadmeService>(client =>
+{
+	client.BaseAddress = new Uri("https://markdownservice.azurewebsites.net/");
+	client.Timeout = TimeSpan.FromSeconds(15);
+});
 
 // Response compression replaces the IIS <httpCompression> section so it
 // works on both Kestrel (Linux) and IIS.
@@ -79,6 +116,7 @@ builder.Services.Configure<FormOptions>(options =>
 // PackageHelper caches packages, so we need to register it as a singleton.
 builder.Services.AddSingleton<PackageHelper>();
 builder.Services.AddSingleton<SocialCardRenderer>();
+builder.Services.AddSingleton<PublicUrl>();
 builder.Services.AddSingleton(TimeProvider.System);
 
 builder.Services.Configure<ExtensionsOptions>(builder.Configuration.GetSection("Extensions"));
@@ -101,9 +139,8 @@ options =>
 {
 	options.MinificationSettings.RemoveOptionalEndTags = false;
 	options.MinificationSettings.WhitespaceMinificationMode = WhitespaceMinificationMode.Aggressive;
-	// CssHelper and JsHelper already minify inline CSS/JS and compute CSP hashes before
-	// WebMarkupMin runs. Re-minifying here would produce different content, causing a
-	// mismatch between the CSP hash and the bytes the browser actually receives.
+	// JsHelper already minifies inline JS and computes its CSP hash before WebMarkupMin
+	// runs. Re-minifying here would produce different content and invalidate that hash.
 	options.MinificationSettings.MinifyEmbeddedCssCode = false;
 	options.MinificationSettings.MinifyEmbeddedJsCode = false;
 });
@@ -129,21 +166,21 @@ if (!app.Environment.IsDevelopment())
 	app.UseHsts();
 }
 
-app.UseStatusCodePagesWithReExecute("/NotFound");
+app.UseWhen(
+	static context => !context.Request.Path.StartsWithSegments("/health"),
+	static branch => branch.UseStatusCodePagesWithReExecute("/NotFound"));
 
-app.UseHttpsRedirection();
+app.UseWhen(
+	static context => !context.Request.Path.StartsWithSegments("/health"),
+	static branch => branch.UseHttpsRedirection());
 
-// Pre-warm CSS/JS helpers and register their hashes globally.
-// This ensures the CSP header always contains the correct hashes even when
+// Pre-warm the JS helper and register its hash globally.
+// This ensures the CSP header always contains the correct hash even when
 // the response is served from a cache and Razor rendering is skipped.
 {
-	string cssContent = CssHelper.GetMinified(app.Environment, "css/site.css");
-	SecurityHeadersMiddleware.RegisterGlobalStyleHash(
-		Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(cssContent))));
-
-	string jsContent = JsHelper.GetMinified(app.Environment, "js/site.js");
-	SecurityHeadersMiddleware.RegisterGlobalScriptHash(
-		Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(jsContent))));
+string jsContent = JsHelper.GetMinified(app.Environment, "js/site.js");
+SecurityHeadersMiddleware.RegisterGlobalScriptHash(
+	Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(jsContent))));
 }
 
 app.UseSecurityHeaders();
@@ -155,12 +192,27 @@ RewriteOptions rewriteOptions = new RewriteOptions()
 
 if (!app.Environment.IsDevelopment())
 {
-	app.UseOutputCaching();
+	rewriteOptions.AddRedirectToWwwPermanent();
 	app.UseOutputCache();
 }
 
-IOutputCacheStore outputCacheStore = app.Services.GetRequiredService<IOutputCacheStore>();
-packageHelper.PackagesChanged += () => outputCacheStore.EvictByTagAsync("packages", default).AsTask().GetAwaiter().GetResult();
+app.Use(async (context, next) =>
+{
+	bool isVersionedVsix = StaticAssetCache.IsVersionedVsixPath(context.Request.Path);
+	if (isVersionedVsix)
+	{
+		context.Response.OnStarting(() =>
+		{
+			if (context.Response.StatusCode is >= 200 and < 300)
+			{
+				context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+			}
+			return Task.CompletedTask;
+		});
+	}
+
+	await next();
+});
 
 app.UseRewriter(rewriteOptions);
 
@@ -176,8 +228,8 @@ app.UseStaticFiles(new StaticFileOptions
 		// All assets with a ?v= content-hash query (fingerprinted by asp-append-version)
 		// are immutable: the URL changes whenever the file changes, so they can be
 		// cached indefinitely. This covers both project assets (CSS/JS/icons) and
-		// extension icon images. Un-fingerprinted paths like .vsix downloads are
-		// intentionally left without a Cache-Control header so the browser revalidates.
+		// extension icon images. Friendly versioned VSIX URLs are handled before
+		// URL rewriting; the canonical extension.vsix path still revalidates.
 		if (ctx.Context.Request.Query.ContainsKey("v"))
 		{
 			ctx.Context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
@@ -189,8 +241,38 @@ app.UseWebMarkupMin();
 
 app.UseAuthorization();
 
+app.MapHealthChecks("/health/live", new HealthCheckOptions
+{
+	Predicate = static _ => false,
+	ResponseWriter = WriteHealthResponseAsync,
+});
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+	Predicate = static registration => registration.Tags.Contains("ready"),
+	ResponseWriter = WriteHealthResponseAsync,
+});
 app.MapRazorPages().WithStaticAssets();
 app.MapControllers();
 app.MapStaticAssets();
 
 app.Run();
+
+static Task WriteHealthResponseAsync(HttpContext context, Microsoft.Extensions.Diagnostics.HealthChecks.HealthReport report)
+{
+	context.Response.ContentType = "application/json; charset=utf-8";
+	context.Response.Headers.CacheControl = "no-store";
+
+	var response = new
+	{
+		status = report.Status.ToString(),
+		checks = report.Entries.Select(entry => new
+		{
+			name = entry.Key,
+			status = entry.Value.Status.ToString(),
+			description = entry.Value.Description,
+			data = entry.Value.Data,
+		}),
+	};
+
+	return context.Response.WriteAsync(JsonSerializer.Serialize(response));
+}

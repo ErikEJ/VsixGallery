@@ -17,6 +17,7 @@ namespace VsixGallery.Pages
 		public string Term { get; set; } = string.Empty;
 		public int Pages { get; private set; }
 		public int CurrentPage { get; private set; }
+		public int TotalResults { get; private set; }
 
 		public SearchModel(PackageHelper helper)
 		{
@@ -33,10 +34,10 @@ namespace VsixGallery.Pages
 				return;
 			}
 
-			IEnumerable<Package> listed = _helper.PackageCache.Where(p => !p.Unlisted);
-			List<Package> results = [.. Lookup(q, listed).OrderByDescending(p => p.DatePublished)];
+			List<Package> results = [.. Lookup(q, _helper.ListedPackages)];
 
-			Pages = (results.Count + _pageSize - 1) / _pageSize;
+			TotalResults = results.Count;
+			Pages = (TotalResults + _pageSize - 1) / _pageSize;
 			CurrentPage = Math.Clamp(page, 1, Math.Max(1, Pages));
 
 			Packages = results
@@ -44,7 +45,7 @@ namespace VsixGallery.Pages
 				.Take(_pageSize);
 		}
 
-		private static IEnumerable<Package> Lookup(string q, IEnumerable<Package> packages)
+		internal static IEnumerable<Package> Lookup(string q, IEnumerable<Package> packages)
 		{
 			// Split into tokens so "git lens" matches packages containing both words.
 			string[] tokens = q.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -53,6 +54,7 @@ namespace VsixGallery.Pages
 			foreach (Package package in packages)
 			{
 				int total = 0;
+				bool allTokensMatched = true;
 				foreach (string token in tokens)
 				{
 					int points = 0;
@@ -74,16 +76,25 @@ namespace VsixGallery.Pages
 						points += 1;
 					}
 
+					if (points == 0)
+					{
+						allTokensMatched = false;
+						break;
+					}
+
 					total += points;
 				}
 
-				if (total > 0)
+				if (allTokensMatched && total > 0)
 				{
 					scores[package] = total;
 				}
 			}
 
-			return scores.OrderByDescending(e => e.Value).Select(e => e.Key);
+			return scores
+				.OrderByDescending(e => e.Value)
+				.ThenByDescending(e => e.Key.DatePublished)
+				.Select(e => e.Key);
 		}
 	}
 }

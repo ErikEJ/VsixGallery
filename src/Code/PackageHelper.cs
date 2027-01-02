@@ -1,9 +1,12 @@
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.AspNetCore.OutputCaching;
 
 using SkiaSharp;
 
+using System.Diagnostics;
+using System.Buffers;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
@@ -15,13 +18,24 @@ namespace VsixGallery
 	{
 		internal const string DefaultExtensionsPath = "extensions";
 		internal const string TrashFolderName = ".trash";
+		internal const string StagingFolderName = ".staging";
+		internal const string RollbackFolderName = ".rollback";
 		internal const string ManageFileName = "manage.json";
+		internal const string GalleryCacheTag = "gallery";
+		internal const string GalleryPageCachePolicy = "GalleryPage";
+		internal const string GalleryGeneratedCachePolicy = "GalleryGenerated";
 
 		private readonly string _extensionRoot;
 		private readonly List<Package> _cache;
+		private Package[] _packageSnapshot = [];
+		private Package[] _listedPackageSnapshot = [];
+		private Dictionary<string, Package> _packagesById = new(StringComparer.Ordinal);
+		private Dictionary<string, Package[]> _packagesByAuthor = new(StringComparer.OrdinalIgnoreCase);
 		private readonly bool _canRemoveOldExtensions;
 		private readonly bool _canValidateLicenses;
 		private readonly ILogger<PackageHelper> _logger;
+		private readonly IOutputCacheStore _outputCacheStore;
+		private readonly GalleryCacheVersion _galleryCacheVersion;
 
 		// Serializes upload/mutation work. PackageHelper is registered as a
 		// singleton, but the cache and the on-disk extension folders are shared
@@ -31,9 +45,16 @@ namespace VsixGallery
 		private readonly SemaphoreSlim _uploadLock = new(1, 1);
 		private readonly Lock _cacheLock = new();
 
-		public PackageHelper(IWebHostEnvironment env, IOptions<ExtensionsOptions> options, ILogger<PackageHelper> logger)
+		public PackageHelper(
+			IWebHostEnvironment env,
+			IOptions<ExtensionsOptions> options,
+			ILogger<PackageHelper> logger,
+			IOutputCacheStore outputCacheStore,
+			GalleryCacheVersion galleryCacheVersion)
 		{
 			_logger = logger;
+			_outputCacheStore = outputCacheStore;
+			_galleryCacheVersion = galleryCacheVersion;
 			_canRemoveOldExtensions = options.Value.RemoveOldExtensions;
 			_canValidateLicenses = options.Value.ValidateLicenses;
 			_extensionRoot = options.Value.Directory ?? string.Empty;
@@ -51,26 +72,30 @@ namespace VsixGallery
 
 			Directory.CreateDirectory(_extensionRoot);
 			Directory.CreateDirectory(Path.Combine(_extensionRoot, TrashFolderName));
+			Directory.CreateDirectory(Path.Combine(_extensionRoot, StagingFolderName));
+			Directory.CreateDirectory(Path.Combine(_extensionRoot, RollbackFolderName));
+			RecoverInterruptedChanges();
 			FileProvider = new PhysicalFileProvider(_extensionRoot);
 			_cache = GetAllPackages();
+			lock (_cacheLock)
+			{
+				RebuildCacheIndexesLocked();
+				_galleryCacheVersion.Initialize(_packageSnapshot);
+			}
+			_logger.LogInformation(
+				"Extension storage initialized with {PackageCount} package(s). Package mutations require a single application instance.",
+				_cache.Count);
 		}
 
 		public bool IsCustomExtensionPath { get; }
 
 		public IFileProvider FileProvider { get; }
 
-		/// <summary>Raised after the in-memory package cache has been modified.</summary>
-		public event Action? PackagesChanged;
+		internal string ExtensionRoot => _extensionRoot;
 
-		public IReadOnlyList<Package> PackageCache
-		{
-			get {
-				lock (_cacheLock)
-				{
-					return [.. _cache];
-				}
-			}
-		}
+		public IReadOnlyList<Package> PackageCache => Volatile.Read(ref _packageSnapshot);
+
+		public IReadOnlyList<Package> ListedPackages => Volatile.Read(ref _listedPackageSnapshot);
 
 		private List<Package> GetAllPackages()
 		{
@@ -131,51 +156,201 @@ namespace VsixGallery
 			VsixManifestParser.ApplyRepoFallback(package);
 		}
 
-		public void Validate(Package package)
+		public void Validate(Package package, string? extensionFolder = null)
 		{
-			List<string> errors = [];
+			VsixManifestParser.ApplyRepoFallback(package);
+			List<ValidationFinding> findings =
+			[
+				.. package.Validation.Where(finding =>
+					finding.Code.StartsWith("url.input-", StringComparison.Ordinal) ||
+					(extensionFolder is null && IsSourceIconFinding(finding.Code))),
+			];
+
+			AddRequiredTextFinding(findings, package.Name, 200, "name", "display name");
+			AddRequiredTextFinding(findings, package.Author, 200, "publisher", "publisher");
+			AddRequiredTextFinding(findings, package.Version, 100, "version", "version");
 
 			if (string.IsNullOrWhiteSpace(package.Icon))
-				{
-					errors.Add("Icon is missing. Must be 90x90 pixel PNG, GIF, JPEG, or WebP");
-				}
-				else if (!package.Icon.ToLowerInvariant().EndsWith(".png") &&
-						 !package.Icon.ToLowerInvariant().EndsWith(".jpg") &&
-						 !package.Icon.ToLowerInvariant().EndsWith(".gif") &&
-						 !package.Icon.ToLowerInvariant().EndsWith(".webp"))
-				{
-					errors.Add("The icon must be 90x90 pixel PNG, GIF, JPEG, or WebP");
-				}
+			{
+				AddFinding(findings, ValidationFinding.Warning(
+					"icon.missing",
+					"Icon is missing. Include a square PNG, GIF, or JPEG image. The preferred display size is 128x128 pixels; larger images are supported."));
+			}
+			else if (extensionFolder is not null &&
+					 !package.Icon.ToLowerInvariant().EndsWith(".png") &&
+					 !package.Icon.ToLowerInvariant().EndsWith(".jpg") &&
+					 !package.Icon.ToLowerInvariant().EndsWith(".gif"))
+			{
+				AddFinding(findings, ValidationFinding.Warning(
+					"icon.unsupported-format",
+					"The icon packaged in the VSIX must be a PNG, GIF, or JPEG image."));
+			}
 			else
 			{
-				string iconFile = Path.Combine(_extensionRoot, package.ID!, package.Icon!);
+				string iconRoot = extensionFolder is null
+					? PackagePath.GetContainedPath(_extensionRoot, package.ID!)
+					: extensionFolder;
+				string? iconFile = VsixManifestParser.ResolveRelativeFile(iconRoot, package.Icon);
 
-				if (File.Exists(iconFile))
+				if (iconFile is null)
+				{
+					AddFinding(findings, ValidationFinding.Warning(
+						"icon.file-missing",
+						"The icon referenced by the manifest was not found in the VSIX package."));
+				}
+				else if (new FileInfo(iconFile).Length > 10_000_000)
+				{
+					AddFinding(findings, ValidationFinding.Warning(
+						"icon.file-too-large",
+						"The source icon is larger than 10 MB. Use a smaller optimized image."));
+				}
+				else
 				{
 					if (ImageDimensionReader.TryGetDimensions(iconFile, out int width, out int height))
 					{
 						package.IconWidth = width;
 						package.IconHeight = height;
 
-						if (width < 90 || height < 90 || width > 200 || height > 200)
+						if (width < 128 || height < 128)
 						{
-							errors.Add($"The icon is {width}x{height}px. It must be between 90x90 and 200x200 pixels");
+							AddFinding(findings, ValidationFinding.Warning(
+								"icon.invalid-dimensions",
+								$"The source icon is {width}x{height}px. For best results, use 128x128 pixels or larger. Larger images are supported but are never displayed above 128x128 pixels."));
 						}
+
+						if (width != height)
+						{
+							AddFinding(findings, ValidationFinding.Warning(
+								"icon.not-square",
+								$"The source icon is {width}x{height}px. Use a square image to avoid distortion."));
+						}
+
+						if (extensionFolder is not null &&
+							ImageContrastAnalyzer.TryAnalyze(iconFile, out ImageContrastResult contrast))
+						{
+							if (contrast.LowContrastOnDarkTheme)
+							{
+								AddFinding(findings, ValidationFinding.Warning(
+									"icon.low-contrast-dark-theme",
+									"Most of the icon has low contrast on dark backgrounds and may be difficult to see in Visual Studio's dark themes."));
+							}
+
+							if (contrast.LowContrastOnLightTheme)
+							{
+								AddFinding(findings, ValidationFinding.Warning(
+									"icon.low-contrast-light-theme",
+									"Most of the icon has low contrast on light backgrounds and may be difficult to see in Visual Studio's light themes."));
+							}
+						}
+					}
+					else
+					{
+						AddFinding(findings, ValidationFinding.Warning(
+							"icon.invalid-image",
+							"The icon referenced by the manifest could not be decoded as an image."));
 					}
 				}
 			}
 
-			if (package.Description?.Length < 40)
+			if (string.IsNullOrWhiteSpace(package.Description))
 			{
-				errors.Add("Provide a clear description. Make sure to cover why it is great and what it does");
+				AddFinding(findings, ValidationFinding.Warning(
+					"description.missing",
+					"Provide a description that explains what the extension does."));
+			}
+			else if (package.Description.Length < 40)
+			{
+				AddFinding(findings, ValidationFinding.Warning(
+					"description.too-short",
+					"Provide a clearer description of at least 40 characters that explains what the extension does."));
+			}
+			else if (package.Description.Length > 4_000)
+			{
+				AddFinding(findings, ValidationFinding.Warning(
+					"description.too-long",
+					"The description exceeds 4,000 characters. Move detailed documentation into the README."));
 			}
 
 			if (_canValidateLicenses && string.IsNullOrEmpty(package.License))
 			{
-				errors.Add("No license is specified in the .vsixmanifest");
+				AddFinding(findings, ValidationFinding.Warning(
+					"license.missing",
+					"No license is specified in the .vsixmanifest."));
 			}
 
-			package.Errors = errors;
+			ValidateHttpsUrl(findings, package.Repo, "repository");
+			ValidateHttpsUrl(findings, package.IssueTracker, "issue-tracker");
+			ValidateHttpsUrl(findings, package.ReadmeUrl, "readme");
+			ValidateHttpsUrl(findings, package.MoreInfoUrl, "more-info");
+
+			package.Validation = findings;
+		}
+
+		private static bool IsSourceIconFinding(string code) =>
+			code is
+				"icon.unsupported-format" or
+				"icon.file-too-large" or
+				"icon.invalid-dimensions" or
+				"icon.not-square" or
+				"icon.invalid-image" or
+				"icon.low-contrast-dark-theme" or
+				"icon.low-contrast-light-theme";
+
+		private static void AddRequiredTextFinding(
+			List<ValidationFinding> findings,
+			string? value,
+			int maximumLength,
+			string code,
+			string label)
+		{
+			if (string.IsNullOrWhiteSpace(value))
+			{
+				AddFinding(findings, ValidationFinding.Warning(
+					$"manifest.{code}-missing",
+					$"The manifest {label} is missing or blank."));
+			}
+			else if (value.Length > maximumLength)
+			{
+				AddFinding(findings, ValidationFinding.Warning(
+					$"manifest.{code}-too-long",
+					$"The manifest {label} exceeds {maximumLength:N0} characters."));
+			}
+		}
+
+		private static void ValidateHttpsUrl(
+			List<ValidationFinding> findings,
+			string? value,
+			string code)
+		{
+			if (string.IsNullOrWhiteSpace(value))
+			{
+				return;
+			}
+
+			if (!Uri.TryCreate(value, UriKind.Absolute, out Uri? uri) ||
+				(uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+				!string.IsNullOrEmpty(uri.UserInfo))
+			{
+				AddFinding(findings, ValidationFinding.Warning(
+					$"url.{code}-invalid",
+					$"The {code.Replace('-', ' ')} URL is invalid."));
+			}
+			else if (uri.Scheme != Uri.UriSchemeHttps)
+			{
+				AddFinding(findings, ValidationFinding.Warning(
+					$"url.{code}-insecure",
+					$"The {code.Replace('-', ' ')} URL uses HTTP. Use HTTPS instead."));
+			}
+		}
+
+		private static void AddFinding(List<ValidationFinding> findings, ValidationFinding finding)
+		{
+			if (!findings.Any(existing =>
+				string.Equals(existing.Code, finding.Code, StringComparison.Ordinal) &&
+				string.Equals(existing.Message, finding.Message, StringComparison.Ordinal)))
+			{
+				findings.Add(finding);
+			}
 		}
 
 		private static void SetFileSize(Package package, string extensionFolder)
@@ -189,21 +364,20 @@ namespace VsixGallery
 
 		public Package? GetPackage(string? id)
 		{
-			if (string.IsNullOrEmpty(id))
+			if (!PackagePath.IsValidExtensionId(id))
 			{
 				return null;
 			}
 
 			lock (_cacheLock)
 			{
-				Package? cached = _cache.FirstOrDefault(p => p.ID == id);
-				if (cached is not null)
+				if (_packagesById.TryGetValue(id, out Package? cached))
 				{
 					return cached;
 				}
 			}
 
-			string folder = Path.Combine(_extensionRoot, id);
+			string folder = PackagePath.GetContainedPath(_extensionRoot, id);
 
 			Package? package = DeserializePackage(folder);
 			if (package is not null)
@@ -211,6 +385,40 @@ namespace VsixGallery
 				SetFileSize(package, folder);
 			}
 			return package;
+		}
+
+		public IReadOnlyList<Package> GetPackagesByAuthor(string? author)
+		{
+			if (string.IsNullOrWhiteSpace(author))
+			{
+				return [];
+			}
+
+			lock (_cacheLock)
+			{
+				return _packagesByAuthor.TryGetValue(author, out Package[]? packages)
+					? packages
+					: [];
+			}
+		}
+
+		private void RebuildCacheIndexesLocked()
+		{
+			Package[] packages = [.. _cache.OrderByDescending(p => p.DatePublished)];
+			Package[] listedPackages = [.. packages.Where(p => !p.Unlisted)];
+			_packagesById = packages
+				.Where(p => p.ID is not null)
+				.GroupBy(p => p.ID!, StringComparer.Ordinal)
+				.ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+			_packagesByAuthor = listedPackages
+				.Where(p => !string.IsNullOrWhiteSpace(p.Author))
+				.GroupBy(p => p.Author!, StringComparer.OrdinalIgnoreCase)
+				.ToDictionary(
+					group => group.Key,
+					group => group.ToArray(),
+					StringComparer.OrdinalIgnoreCase);
+			Volatile.Write(ref _listedPackageSnapshot, listedPackages);
+			Volatile.Write(ref _packageSnapshot, packages);
 		}
 
 		public string? GetIconDiskPath(Package? package)
@@ -241,12 +449,12 @@ namespace VsixGallery
 
 		public string? GetExtensionFolder(string? id)
 		{
-			if (string.IsNullOrEmpty(id))
+			if (!PackagePath.IsValidExtensionId(id))
 			{
 				return null;
 			}
 
-			string folder = Path.Combine(_extensionRoot, id);
+			string folder = PackagePath.GetContainedPath(_extensionRoot, id);
 			return Directory.Exists(folder) ? folder : null;
 		}
 
@@ -262,16 +470,38 @@ namespace VsixGallery
 			return JsonSerializer.Deserialize(content, PackageJsonContext.Default.Package);
 		}
 
-		public async Task<Package> ProcessVsix(IFormFile file, string repo, string issuetracker, string readmeUrl, string? manageToken = null)
+		public async Task<Package> ProcessVsix(
+			IFormFile file,
+			string repo,
+			string issuetracker,
+			string readmeUrl,
+			string? manageToken = null,
+			CancellationToken cancellationToken = default)
 		{
 			if (file == null || file.Length == 0)
 			{
-				throw new InvalidOperationException("No .vsix file was included in the upload request.");
+				throw new InvalidDataException("No .vsix file was included in the upload request.");
 			}
 
-			string tempFolder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+			await using Stream source = file.OpenReadStream();
+			return await ProcessVsix(source, repo, issuetracker, readmeUrl, manageToken, cancellationToken);
+		}
 
-			await _uploadLock.WaitAsync();
+		internal async Task<Package> ProcessVsix(
+			Stream file,
+			string repo,
+			string issuetracker,
+			string readmeUrl,
+			string? manageToken = null,
+			CancellationToken cancellationToken = default,
+			Func<Task<(string IssueTracker, string ReadmeUrl)>>? completeUpload = null)
+		{
+			string tempFolder = Path.Combine(_extensionRoot, StagingFolderName, Guid.NewGuid().ToString("N") + "-upload");
+			string? stagingFolder = null;
+			bool uploadLockTaken = false;
+			long startedAt = Stopwatch.GetTimestamp();
+			_logger.LogInformation("VSIX upload processing started.");
+
 			try
 			{
 				string tempVsix = Path.Combine(tempFolder, "extension.vsix");
@@ -281,17 +511,36 @@ namespace VsixGallery
 					Directory.CreateDirectory(tempFolder);
 				}
 
-				using (FileStream fileStream = new(tempVsix, FileMode.CreateNew))
+				await using (FileStream fileStream = new(tempVsix, FileMode.CreateNew))
 				{
-					await file.CopyToAsync(fileStream);
+					await file.CopyToAsync(fileStream, cancellationToken);
 				}
 
-				ZipFile.ExtractToDirectory(tempVsix, tempFolder);
+				long uploadBytes = new FileInfo(tempVsix).Length;
+				if (uploadBytes == 0)
+				{
+					throw new InvalidDataException("No .vsix file was included in the upload request.");
+				}
+				// Validate the multipart terminator and remaining sections before publishing.
+				if (completeUpload is not null)
+				{
+					(issuetracker, readmeUrl) = await completeUpload();
+				}
+
+				await _uploadLock.WaitAsync(cancellationToken);
+				uploadLockTaken = true;
+
+				await SafeArchiveExtractor.ExtractMetadataAsync(tempVsix, tempFolder, cancellationToken);
 
 				VsixManifestParser parser = new();
 				Package package = parser.CreateFromManifest(tempFolder, repo, issuetracker, readmeUrl);
+				if (!PackagePath.IsValidExtensionId(package.ID))
+				{
+					throw new InvalidDataException("The extension ID contains unsupported characters.");
+				}
 
-				string vsixFolder = Path.Combine(_extensionRoot, package.ID!);
+				string vsixFolder = PackagePath.GetContainedPath(_extensionRoot, package.ID!);
+				stagingFolder = Path.Combine(_extensionRoot, StagingFolderName, Guid.NewGuid().ToString("N"));
 
 				// Determine which manage token to use:
 				//   - Publisher supplied a token: store its hash. This (re)sets the
@@ -327,16 +576,39 @@ namespace VsixGallery
 					tokenHashToPersist = HashToken(effectiveToken);
 				}
 
-				SavePackage(tempFolder, package, vsixFolder);
-				Validate(package);
+				Validate(package, tempFolder);
+				PreparePackageFolder(tempFolder, package, stagingFolder);
+				package.Sha256 = await CopyFileWithHashAsync(tempVsix, Path.Combine(stagingFolder, "extension.vsix"), cancellationToken);
+				SetFileSize(package, stagingFolder);
+
+				// Persist the manage token hash in the prepared replacement folder.
+				SaveManageInfo(stagingFolder, new ManageInfo { TokenHash = tokenHashToPersist });
+				SavePackageMetadata(stagingFolder, package);
+
+				string rollbackFolder = Path.Combine(_extensionRoot, RollbackFolderName, package.ID!);
+				if (!AtomicDirectory.Replace(stagingFolder, vsixFolder, rollbackFolder))
+				{
+					_logger.LogWarning(
+						"Published extension {ExtensionId}, but its rollback folder could not be removed.",
+						package.ID);
+				}
+				stagingFolder = null;
+
 				Sanitize(package);
-
-				File.Copy(tempVsix, Path.Combine(vsixFolder, "extension.vsix"), true);
-				SetFileSize(package, vsixFolder);
-
-				// Persist the manage token hash. SavePackage wipes the folder on
-				// republish, so we always re-write manage.json afterwards.
-				SaveManageInfo(vsixFolder, new ManageInfo { TokenHash = tokenHashToPersist });
+				Package cachedPackage = DeserializePackage(vsixFolder)
+					?? throw new InvalidDataException("The published extension metadata could not be loaded.");
+				Sanitize(cachedPackage);
+				SetFileSize(cachedPackage, vsixFolder);
+				string[] invalidationTags;
+				lock (_cacheLock)
+				{
+					string? oldAuthor = _packagesById.GetValueOrDefault(package.ID!)?.Author;
+					_cache.RemoveAll(p => p.ID == package.ID);
+					_cache.Add(cachedPackage);
+					RebuildCacheIndexesLocked();
+					invalidationTags = UpdateCacheVersionLocked(package.ID!, oldAuthor, cachedPackage);
+				}
+				await EvictCacheTagsAsync(invalidationTags);
 
 				// Build the manage URL that the upload response will surface.
 				if (tokenAutoGenerated)
@@ -350,12 +622,23 @@ namespace VsixGallery
 					package.ManageTokenIncludedInUrl = false;
 				}
 
+				_logger.LogInformation(
+					"Published extension {ExtensionId} version {Version} ({UploadBytes} bytes) in {ElapsedMilliseconds} ms.",
+					package.ID,
+					package.Version,
+					uploadBytes,
+					Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
 				return package;
 			}
 			finally
 			{
 				try
 				{
+					if (stagingFolder is not null && Directory.Exists(stagingFolder))
+					{
+						Directory.Delete(stagingFolder, true);
+					}
+
 					if (Directory.Exists(tempFolder))
 					{
 						Directory.Delete(tempFolder, true);
@@ -366,16 +649,21 @@ namespace VsixGallery
 					_logger.LogError(ex, "Failed to delete temp folder: {TempFolder}", tempFolder);
 				}
 
-				try
+				if (uploadLockTaken)
 				{
-					RemoveOldExtensions();
+					try
+					{
+						RemoveOldExtensions();
+					}
+					catch (Exception ex)
+					{
+						_logger.LogError(ex, "Failed to remove old extensions");
+					}
+					finally
+					{
+						_uploadLock.Release();
+					}
 				}
-				catch (Exception ex)
-				{
-					_logger.LogError(ex, "Failed to remove old extensions");
-				}
-
-				_uploadLock.Release();
 			}
 		}
 
@@ -396,16 +684,21 @@ namespace VsixGallery
 			{
 				try
 				{
-					string vsixFolder = Path.Combine(_extensionRoot, package.ID!);
+					if (!PackagePath.IsValidExtensionId(package.ID))
+					{
+						continue;
+					}
+
+					string vsixFolder = PackagePath.GetContainedPath(_extensionRoot, package.ID!);
 					if (Directory.Exists(vsixFolder))
 					{
-						Directory.Delete(vsixFolder, true);
+						MoveToTrash(package.ID!, vsixFolder);
 					}
 					lock (_cacheLock)
 					{
 						_cache.Remove(package);
+						RebuildCacheIndexesLocked();
 					}
-					PackagesChanged?.Invoke();
 				}
 				catch (Exception ex)
 				{
@@ -414,19 +707,68 @@ namespace VsixGallery
 			}
 		}
 
-		private void SavePackage(string tempFolder, Package package, string vsixFolder)
+		private void RecoverInterruptedChanges()
 		{
-			if (Directory.Exists(vsixFolder))
+			DateTime abandonedBefore = DateTime.UtcNow.AddMinutes(-5);
+			string stagingRoot = Path.Combine(_extensionRoot, StagingFolderName);
+			foreach (string folder in Directory.EnumerateDirectories(stagingRoot))
 			{
-				Directory.Delete(vsixFolder, true);
+				if (Directory.GetLastWriteTimeUtc(folder) > abandonedBefore)
+				{
+					continue;
+				}
+
+				try
+				{
+					Directory.Delete(folder, recursive: true);
+				}
+				catch (Exception ex)
+				{
+					_logger.LogWarning(ex, "Could not remove abandoned staging folder {Folder}.", folder);
+				}
 			}
 
+			string rollbackRoot = Path.Combine(_extensionRoot, RollbackFolderName);
+			foreach (string rollbackFolder in Directory.EnumerateDirectories(rollbackRoot))
+			{
+				string id = Path.GetFileName(rollbackFolder);
+				if (!PackagePath.IsValidExtensionId(id))
+				{
+					_logger.LogError("Ignoring rollback folder with invalid extension ID: {Folder}.", rollbackFolder);
+					continue;
+				}
+
+				string liveFolder = PackagePath.GetContainedPath(_extensionRoot, id);
+				try
+				{
+					if (!Directory.Exists(liveFolder))
+					{
+						Directory.Move(rollbackFolder, liveFolder);
+						_logger.LogWarning("Recovered interrupted publication for extension {ExtensionId}.", id);
+					}
+					else if (Directory.GetLastWriteTimeUtc(rollbackFolder) <= abandonedBefore)
+					{
+						Directory.Delete(rollbackFolder, recursive: true);
+					}
+				}
+				catch (Exception ex)
+				{
+					_logger.LogError(ex, "Could not recover interrupted publication for extension {ExtensionId}.", id);
+				}
+			}
+		}
+
+		private static void PreparePackageFolder(string tempFolder, Package package, string vsixFolder)
+		{
 			Directory.CreateDirectory(vsixFolder);
 
 			string? icon = VsixManifestParser.ResolveRelativeFile(tempFolder, package.Icon);
 			if (icon != null)
 			{
-				string? processedIcon = ProcessAndSaveIcon(icon, vsixFolder, package.Version!);
+				string iconName = $"icon-{Guid.NewGuid():N}";
+				string webpFileName = iconName + ".webp";
+				string webpPath = PackagePath.GetContainedPath(vsixFolder, webpFileName);
+				string? processedIcon = ProcessAndSaveIcon(icon, webpPath);
 				if (processedIcon != null)
 				{
 					package.Icon = processedIcon;
@@ -434,35 +776,57 @@ namespace VsixGallery
 				else
 				{
 					// Fallback: copy original if SkiaSharp processing fails.
-					File.Copy(icon, Path.Combine(vsixFolder, "icon-" + package.Version + ".png"), true);
-					package.Icon = "icon-" + package.Version + ".png";
+					string fallbackFileName = iconName + ".png";
+					string fallbackPath = PackagePath.GetContainedPath(vsixFolder, fallbackFileName);
+					File.Copy(icon, fallbackPath, true);
+					package.Icon = fallbackFileName;
 				}
 			}
 
+		}
+
+		private static void SavePackageMetadata(string vsixFolder, Package package)
+		{
 			string json = JsonSerializer.Serialize(package, PackageJsonContext.Default.Package);
-
 			File.WriteAllText(Path.Combine(vsixFolder, "extension.json"), json, Encoding.UTF8);
+		}
 
-			lock (_cacheLock)
+		private static async Task<string> CopyFileWithHashAsync(string sourcePath, string destinationPath, CancellationToken cancellationToken)
+		{
+			await using FileStream source = new(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+			await using FileStream destination = new(destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+			using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+			byte[] buffer = ArrayPool<byte>.Shared.Rent(81_920);
+			try
 			{
-				_cache.RemoveAll(p => p.ID == package.ID);
-				_cache.Add(package);
+				int count;
+				while ((count = await source.ReadAsync(buffer.AsMemory(), cancellationToken)) != 0)
+				{
+					await destination.WriteAsync(buffer.AsMemory(0, count), cancellationToken);
+					hash.AppendData(buffer, 0, count);
+				}
+				return Convert.ToHexStringLower(hash.GetHashAndReset());
 			}
-
-			PackagesChanged?.Invoke();
+			finally
+			{
+				ArrayPool<byte>.Shared.Return(buffer);
+			}
 		}
 
 		// Resizes the icon to 135x135 (1.5× the 90px display size) and encodes it as
 		// lossless WebP so the image is sharp on 1.5× DPR screens without excessive
 		// overhead on 1× screens.
-		private static string? ProcessAndSaveIcon(string sourceIconPath, string vsixFolder, string version)
+		private static string? ProcessAndSaveIcon(string sourceIconPath, string destinationPath)
 		{
 			try
 			{
-				using SKBitmap source = SKBitmap.Decode(sourceIconPath);
-				if (source == null) return null;
-
 				const int IconSize = 135;
+				using SKBitmap? source = BoundedImageDecoder.Decode(sourceIconPath, IconSize);
+				if (source == null)
+				{
+					return null;
+				}
+
 				SKImageInfo targetInfo = new(IconSize, IconSize, SKColorType.Rgba8888, SKAlphaType.Premul);
 				using SKBitmap resized = source.Resize(targetInfo, new SKSamplingOptions(SKCubicResampler.Mitchell));
 				if (resized == null) return null;
@@ -471,9 +835,8 @@ namespace VsixGallery
 				using SKData data = image.Encode(SKEncodedImageFormat.Webp, 80); // lossy q80 — smaller files, still visually good for icons
 				if (data == null) return null;
 
-				string fileName = $"icon-{version}.webp";
-				File.WriteAllBytes(Path.Combine(vsixFolder, fileName), data.ToArray());
-				return fileName;
+				File.WriteAllBytes(destinationPath, data.ToArray());
+				return Path.GetFileName(destinationPath);
 			}
 			catch
 			{
@@ -548,12 +911,12 @@ namespace VsixGallery
 		/// </summary>
 		public bool ValidateManageToken(string id, string? token)
 		{
-			if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(token))
+			if (!PackagePath.IsValidExtensionId(id) || string.IsNullOrWhiteSpace(token))
 			{
 				return false;
 			}
 
-			string folder = Path.Combine(_extensionRoot, id);
+			string folder = PackagePath.GetContainedPath(_extensionRoot, id);
 			ManageInfo? info = LoadManageInfo(folder);
 			return info?.TokenHash is not null && TokenMatches(token, info.TokenHash);
 		}
@@ -564,12 +927,12 @@ namespace VsixGallery
 		/// </summary>
 		public bool HasManageToken(string id)
 		{
-			if (string.IsNullOrWhiteSpace(id))
+			if (!PackagePath.IsValidExtensionId(id))
 			{
 				return false;
 			}
 
-			string folder = Path.Combine(_extensionRoot, id);
+			string folder = PackagePath.GetContainedPath(_extensionRoot, id);
 			return LoadManageInfo(folder)?.TokenHash is not null;
 		}
 
@@ -580,40 +943,48 @@ namespace VsixGallery
 		/// </summary>
 		public void SoftDelete(string id)
 		{
-			if (string.IsNullOrWhiteSpace(id))
+			if (!PackagePath.IsValidExtensionId(id))
 			{
 				return;
 			}
 
-			string source = Path.Combine(_extensionRoot, id);
+			string source = PackagePath.GetContainedPath(_extensionRoot, id);
 			if (!Directory.Exists(source))
 			{
 				return;
 			}
 
-			string trashRoot = Path.Combine(_extensionRoot, TrashFolderName);
-			Directory.CreateDirectory(trashRoot);
-
-			// Use a timestamp suffix so repeated deletions of the same id don't collide.
-			string suffix = DateTime.UtcNow.ToString("yyyyMMddHHmmss");
-			string destination = Path.Combine(trashRoot, $"{id}__{suffix}");
-
 			_uploadLock.Wait();
 			try
 			{
-				Directory.Move(source, destination);
-
-				lock (_cacheLock)
-				{
-					_cache.RemoveAll(p => p.ID == id);
-				}
-
-				PackagesChanged?.Invoke();
+				MoveToTrash(id, source);
 			}
 			finally
 			{
 				_uploadLock.Release();
 			}
+		}
+
+		private void MoveToTrash(string id, string source)
+		{
+			string trashRoot = Path.Combine(_extensionRoot, TrashFolderName);
+			Directory.CreateDirectory(trashRoot);
+
+			string suffix = DateTime.UtcNow.ToString("yyyyMMddHHmmss");
+			string destination = Path.Combine(trashRoot, $"{id}__{Guid.NewGuid():N}__{suffix}");
+
+			Directory.Move(source, destination);
+
+			string[] invalidationTags;
+			lock (_cacheLock)
+			{
+				string? oldAuthor = _packagesById.GetValueOrDefault(id)?.Author;
+				_cache.RemoveAll(p => p.ID == id);
+				RebuildCacheIndexesLocked();
+				invalidationTags = UpdateCacheVersionLocked(id, oldAuthor, null);
+			}
+			EvictCacheTagsAsync(invalidationTags).GetAwaiter().GetResult();
+			_logger.LogInformation("Moved extension {ExtensionId} to trash.", id);
 		}
 
 		// ---- Admin: trash inspection, restore, hard-delete, purge ----
@@ -690,6 +1061,7 @@ namespace VsixGallery
 			}
 
 			_uploadLock.Wait();
+			string[] invalidationTags;
 			try
 			{
 				Directory.Move(source, destination);
@@ -701,13 +1073,16 @@ namespace VsixGallery
 					Sanitize(restored);
 					SetFileSize(restored, destination);
 
-					lock (_cacheLock)
+				}
+				lock (_cacheLock)
+				{
+					if (restored is not null)
 					{
 						_cache.RemoveAll(p => p.ID == restored.ID);
 						_cache.Add(restored);
+						RebuildCacheIndexesLocked();
 					}
-
-					PackagesChanged?.Invoke();
+					invalidationTags = UpdateCacheVersionLocked(id, null, restored);
 				}
 			}
 			finally
@@ -715,6 +1090,8 @@ namespace VsixGallery
 				_uploadLock.Release();
 			}
 
+			EvictCacheTagsAsync(invalidationTags).GetAwaiter().GetResult();
+			_logger.LogInformation("Restored extension {ExtensionId} from trash.", id);
 			return true;
 		}
 
@@ -745,6 +1122,7 @@ namespace VsixGallery
 				_uploadLock.Release();
 			}
 
+			_logger.LogInformation("Permanently deleted trash entry {TrashEntry}.", trashFolderName);
 			return true;
 		}
 
@@ -797,6 +1175,28 @@ namespace VsixGallery
 			return folderName.IndexOfAny(['/', '\\']) < 0
 				&& folderName != "."
 				&& folderName != "..";
+		}
+
+		private string[] UpdateCacheVersionLocked(string id, string? oldAuthor, Package? current)
+		{
+			_galleryCacheVersion.Change(id, oldAuthor, current?.Author, current is not null, _packagesByAuthor.Keys);
+			List<string> tags = [GalleryCacheTag, GalleryCacheVersion.ExtensionTag(id)];
+			foreach (string author in new[] { oldAuthor, current?.Author }.OfType<string>())
+			{
+				if (!string.IsNullOrWhiteSpace(author))
+				{
+					tags.Add(GalleryCacheVersion.AuthorTag(author));
+				}
+			}
+			return [.. tags.Distinct(StringComparer.Ordinal)];
+		}
+
+		private async Task EvictCacheTagsAsync(IEnumerable<string> tags)
+		{
+			foreach (string tag in tags)
+			{
+				await _outputCacheStore.EvictByTagAsync(tag, CancellationToken.None);
+			}
 		}
 
 		private static DateTime? TryParseTrashTimestamp(string folderName)
